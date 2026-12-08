@@ -6,6 +6,12 @@ miniTSGR 在 KuaiSearch-Lite 电商搜索日志上复现并扩展 TSGR 的生成
 
 ## 技术路线
 
+![TSGR 论文图 1，左侧为查询感知并行 SID 构建，右侧为生成召回与价值重排](pic/TSGR.png)
+
+TSGR 原论文图 1 展示了查询感知的三级 SID 码表、分层 Beam Search 和价值感知重排模块。 [论文图 1](https://arxiv.org/html/2607.18796v2#S3.F1)
+
+下图展示 miniTSGR 在 KuaiSearch-Lite 上的实现流程。
+
 ```mermaid
 flowchart LR
     A[商品目录] --> B[BGE 商品向量]
