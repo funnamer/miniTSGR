@@ -1,0 +1,22 @@
+profile: smoke
+output: runs/smoke
+data: data/kuaisearch
+bge: models/bge-small-zh-v1.5
+qwen: models/qwen2.5-0.5b
+seed: 42
+seeds: [42]
+train_requests: 2048
+validation_requests: 256
+catalog_size: 50000
+cluster_capacity: 256
+embedding_batch: 256
+microbatch: 16
+effective_batch: 256
+epochs: 2
+max_steps: 12
+learning_rate: 0.0001
+warmup_steps: 2
+query_tokens: 64
+beams: [32, 64, 100]
+retrieval_batch: 8
+bootstrap_samples: 1000

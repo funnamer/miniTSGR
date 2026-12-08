@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="浏览 KuaiSearch-Lite 的搜索会话、交互标签与商品元数据。">
+  <title>KuaiSearch-Lite · 搜索会话浏览器</title>
+  <link rel="stylesheet" href="/cases/style.css?v=20261123-1">
+  <script src="/cases/app.js?v=20261123-1" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap topbar-inner">
+      <a class="brand" href="/">TSGR 观察站<span>KuaiSearch-Lite · Case 浏览</span></a>
+      <nav aria-label="平台导航">
+        <a href="/training/">训练与验证</a>
+        <a href="/test/">测试评估</a>
+        <a href="/cases/" aria-current="page">Case 浏览</a>
+        <a href="#dataset">数据概览</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <header class="intro" id="cases">
+      <div>
+        <h1>搜索会话浏览器</h1>
+        <p id="dataset-line">快手电商搜索 · 召回日志与商品目录</p>
+      </div>
+      <div id="examples" class="examples" aria-label="示例会话"></div>
+    </header>
+
+    <div class="workspace">
+      <section class="panel browser" aria-labelledby="list-title">
+        <div class="panel-head">
+          <h2 id="list-title">会话列表</h2>
+          <form id="filters" class="filters">
+            <label class="search-field">
+              <span>搜索</span>
+              <input id="query" type="search" placeholder="查询词或会话 ID" maxlength="200" autocomplete="off">
+            </label>
+            <div class="filter-row">
+              <label>实验分区
+                <select id="partition">
+                  <option value="all">全部分区</option>
+                  <option value="stats">统计窗口</option>
+                  <option value="train">训练集</option>
+                  <option value="validation">验证集</option>
+                  <option value="test">测试集</option>
+                </select>
+              </label>
+              <label>会话行为
+                <select id="behavior">
+                  <option value="all">全部行为</option>
+                  <option value="positive">有点击或购买</option>
+                  <option value="purchase">有购买</option>
+                  <option value="click">有点击、无购买</option>
+                  <option value="exposure">仅曝光</option>
+                </select>
+              </label>
+            </div>
+          </form>
+        </div>
+        <p id="list-status" class="list-status" role="status">正在读取会话…</p>
+        <div id="case-list" class="case-list"></div>
+        <div class="pager list-pager">
+          <button type="button" id="list-prev" disabled>上一页</button>
+          <span id="list-page">—</span>
+          <button type="button" id="list-next" disabled>下一页</button>
+        </div>
+      </section>
+
+      <section class="panel detail" id="case-detail" aria-label="会话详情">
+        <p class="state" role="status">正在读取会话…</p>
+      </section>
+    </div>
+
+    <section class="panel overview" id="dataset" aria-labelledby="overview-title">
+      <h2 id="overview-title">数据概览</h2>
+      <div class="overview-grid">
+        <div>
+          <dl id="dataset-stats" class="dataset-stats"></dl>
+          <p>每行召回日志对应一次搜索会话。商品目录按 <code>item_id</code> 关联标题、三级类目、品牌和店铺。实验召回正例取点击和购买商品的去重并集。</p>
+          <p><a href="https://github.com/benchen4395/KuaiSearch">KuaiSearch 数据集说明</a></p>
+        </div>
+        <div class="table-scroll">
+          <table class="overview-table">
+            <caption>本项目的数据切分</caption>
+            <thead><tr><th scope="col">分区</th><th scope="col">请求数</th><th scope="col">有正例</th></tr></thead>
+            <tbody id="partitions"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

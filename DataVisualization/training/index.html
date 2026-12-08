@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>训练与验证 · TSGR 观察站</title>
+  <link rel="stylesheet" href="/site.css?v=20261123-1">
+  <script src="/common.js?v=20261123-1" defer></script>
+  <script src="/training/app.js?v=20261123-1" defer></script>
+</head>
+<body>
+  <header class="site">
+    <a class="brand" href="/">TSGR 观察站<span>训练 · 验证 · 独立测试 · Case</span></a>
+    <nav aria-label="平台导航">
+      <a href="/training/" aria-current="page">训练与验证</a>
+      <a href="/test/">测试评估</a>
+      <a href="/cases/">Case 浏览</a>
+    </nav>
+  </header>
+  <main>
+    <div class="page-heading">
+      <div><h1>训练与验证</h1><p id="run-subtitle">正在读取训练记录…</p><p id="run-summary" class="muted"></p></div>
+      <span class="badge" id="run-status">加载中</span>
+    </div>
+    <div class="toolbar">
+      <label>训练记录 <select id="run-picker" aria-label="选择训练记录"></select></label>
+      <label>叠加 <select id="overlay-picker" aria-label="叠加对比方式">
+        <option value="none">仅当前运行</option>
+        <option value="same_mode">同模式全部记录</option>
+        <option value="same_stage">同 stage 全部运行</option>
+        <option value="abcd">主实验 A/B/C/D · seed 42</option>
+        <option value="all">全部非 Smoke 运行</option>
+      </select></label>
+      <label>平滑 <select id="smoothing" aria-label="loss 平滑窗口">
+        <option value="1">原始</option>
+        <option value="5">窗口 5</option>
+        <option value="20">窗口 20</option>
+        <option value="50">窗口 50</option>
+      </select></label>
+      <div class="toolbar-actions"><button id="refresh">刷新快照</button><button id="download-training">导出当前曲线 CSV</button></div>
+    </div>
+    <div id="load-error" class="error" role="alert" hidden></div>
+    <div class="cards" id="headline-cards"></div>
+    <section id="live-training" class="live-panel" hidden></section>
+    <nav class="tabs" aria-label="训练页面板块">
+      <button data-tab="overview" aria-selected="true">训练与验证</button>
+      <button data-tab="config" aria-selected="false">参数与数据</button>
+      <button data-tab="runs" aria-selected="false">运行清单</button>
+    </nav>
+
+    <div data-panel="overview">
+      <section data-component-id="loss-history">
+        <div class="section-heading"><div><h2>01 / 训练 loss</h2><p id="loss-definition" class="muted"></p></div><span class="badge" id="loss-badge">—</span></div>
+        <div id="loss-legend" class="legend"></div>
+        <div id="loss-chart" class="plot"></div>
+        <div class="chart-foot"><span class="muted">横轴为 optimizer 更新步数；点击曲线可选步查看该步记录。默认不改变原始值，平滑仅用于阅读。</span><span id="loss-comparison" class="emphasis"></span></div>
+        <div id="step-detail" class="notice" hidden></div>
+      </section>
+
+      <div class="two-column">
+        <section data-component-id="training-validation">
+          <h2>02 / 训练中记录的验证点</h2>
+          <p class="muted" id="validation-note">只有日志实际写入的验证点会出现在这里；不补零、不推断未记录步。</p>
+          <div id="validation-legend" class="legend"></div>
+          <div id="validation-chart" class="plot"></div>
+        </section>
+        <section data-component-id="latest-evaluation">
+          <h2>03 / 最新验证与测试指标</h2>
+          <p class="muted">取包含当前运行的最新一份报告；不同批次的方法和数据口径见“测试评估”页。</p>
+          <div id="latest-evaluation" class="table-wrap"></div>
+        </section>
+      </div>
+
+      <section data-component-id="validation-points">
+        <h2>04 / 验证点明细</h2>
+        <div id="validation-points" class="table-wrap"></div>
+      </section>
+    </div>
+
+    <div data-panel="config" hidden>
+      <div class="two-column">
+        <section data-component-id="actual-configuration">
+          <div class="section-heading"><div><h2>01 / 实际训练参数</h2><p id="config-note" class="muted"></p></div><span class="badge" id="mode-badge">—</span></div>
+          <div id="training-config"></div>
+        </section>
+        <section data-component-id="checkpoint-and-source">
+          <h2>02 / Checkpoint 与来源</h2>
+          <div id="checkpoint-config"></div>
+          <div class="notice" id="mode-description"></div>
+        </section>
+      </div>
+      <section data-component-id="full-config">
+        <h2>03 / 完整配置与来源</h2>
+        <div id="full-config"></div>
+        <details><summary>原始配置 JSON</summary><pre id="raw-config" class="muted" style="overflow:auto;max-height:360px"></pre></details>
+      </section>
+      <section data-component-id="stage-runs">
+        <h2>04 / 同 stage 的其他运行</h2>
+        <div id="stage-runs" class="table-wrap"></div>
+      </section>
+    </div>
+
+    <div data-panel="runs" hidden>
+      <section data-component-id="run-inventory">
+        <div class="section-heading"><div><h2>全部运行</h2><p>点击任意行选中该运行；合成记录只有评测指标，没有训练曲线。</p></div><button id="download-runs">导出运行 CSV</button></div>
+        <div class="inline-controls">
+          <label><input type="checkbox" id="main-only"> 仅主实验 lite</label>
+          <label>搜索 <input id="run-search" type="search" placeholder="模式 / stage / seed" autocomplete="off"></label>
+        </div>
+        <div id="runs-table" class="table-wrap"></div>
+      </section>
+    </div>
+
+    <details class="source-inspector">
+      <summary>数据来源与统计口径</summary>
+      <div class="source-definitions">
+        <p>loss 与训练中验证点来自 <code>runs/*/models/*/training.json</code>；参数来自同目录 <code>manifest.json</code>；checkpoint 来自 <code>checkpoint.json</code>。最新验证 / 测试指标来自 <code>runs/*/reports/{validation,test}/*/metrics.json</code>。</p>
+        <p>缺失字段显示“—”，不补零；不同 stage（lite / 扩展码表 / 平滑词项）是不同实验，不应直接当作同一配置的重复运行。Smoke 记录默认隐藏。</p>
+      </div>
+      <p class="muted">快照生成时间：<span id="snapshot-time">—</span> · <a href="/api/snapshot">下载快照 JSON</a></p>
+    </details>
+    <footer><span>TSGR × KuaiSearch-Lite · 训练与验证</span><a href="/test/">前往测试评估 →</a></footer>
+  </main>
+</body>
+</html>

@@ -1,0 +1,4 @@
+# One pass over the eligible preference pairs from the seed-42 training window.
+dpo_pair_rank_gap: 100
+dpo_beta: 0.1
+dpo_learning_rate: 0.00001

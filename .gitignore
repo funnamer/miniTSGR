@@ -1,0 +1,7 @@
+__pycache__/
+.pytest_cache/
+runs/
+data/
+models/
+*.pdf
+.DS_Store

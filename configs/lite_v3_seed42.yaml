@@ -1,0 +1,10 @@
+output: runs/lite_v3_seed42
+v3_base: runs/lite_smoothed_terms_seed42
+v3_recall: data/kuaisearch_full/recall/train.jsonl
+v3_index: fixed
+v3_fixed_run: runs/lite_v3_seed42
+v3_prior_mass: 50
+epochs: 3
+v3_validation_steps: 600
+product_tokens: 128
+retrieval_batch: 8

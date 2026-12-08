@@ -1,0 +1,3 @@
+output: runs/lite_smoothed_terms_seed42
+epochs: 3
+log_validation_loss: true

@@ -1,0 +1,4 @@
+# Apply after the weighted Listwise DPO configuration.
+output: runs/lite_v3_dpo_listwise_weighted_500_seed42
+dpo_max_steps: 500
+dpo_validation_every: 100

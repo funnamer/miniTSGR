@@ -1,0 +1,5 @@
+# Apply after the seed-42 listwise DPO configuration.
+output: runs/lite_v3_dpo_listwise_weighted_seed42
+dpo_listwise_reward_weighted: true
+dpo_reward_min_query_exposures: 10
+dpo_reward_max_scale: 3.0

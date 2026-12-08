@@ -1,0 +1,5 @@
+# Overlay on the base seed-42 DPO configuration.
+output: runs/lite_v3_dpo_listwise_seed42
+dpo_listwise_parent_step: 2800
+dpo_listwise_max_negatives: 4
+dpo_epochs: 1

@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TSGR × KuaiSearch-Lite 观察站</title>
+  <link rel="stylesheet" href="/site.css?v=20261123-1">
+  <script src="/common.js?v=20261123-1" defer></script>
+  <script src="/landing.js?v=20261123-1" defer></script>
+</head>
+<body>
+  <header class="site">
+    <a class="brand" href="/">TSGR 观察站<span>训练 · 验证 · 独立测试 · Case</span></a>
+    <nav aria-label="平台导航">
+      <a href="/training/">训练与验证</a>
+      <a href="/test/">测试评估</a>
+      <a href="/cases/">Case 浏览</a>
+    </nav>
+  </header>
+  <main>
+    <div class="hero">
+      <section>
+        <h1>TSGR × KuaiSearch-Lite<br>离线复现观察站</h1>
+        <p class="lede">把 <code>runs/</code> 里已经保存的训练曲线、验证与独立测试指标、逐请求分布和 Case 记录放在同一个只读界面里。所有数字都来自已落盘的产物，页面不加载模型、不执行检索、不调用评分服务。</p>
+        <div class="run-summary" id="headline-summary"><span>正在读取快照…</span></div>
+      </section>
+      <section class="hero-side">
+        <div class="small">推荐测试批次 · 最高 HR@1000（含基线）</div>
+        <span class="num" id="hero-number">—</span>
+        <div class="small" id="hero-caption">正在读取...</div>
+        <p class="small" id="hero-metrics"></p>
+      </section>
+    </div>
+
+    <div class="page-link-grid" aria-label="三个子页面">
+      <a class="page-link" href="/training/">
+        <span class="kicker">01 / Training</span>
+        <h2>训练与验证</h2>
+        <p>逐运行查看 loss 曲线、训练中记录的验证点、实际参数、checkpoint 与全部运行清单。支持叠加同组运行和对比不同 stage。</p>
+        <div class="stat" id="training-stat">—</div>
+        <span class="go">打开训练与验证 →</span>
+      </a>
+      <a class="page-link" href="/test/">
+        <span class="kicker">02 / Test</span>
+        <h2>测试评估</h2>
+        <p>按验证 / 测试 split 和评测批次查看 HR、Recall、NDCG，逐请求命中深度、Recall 分布、配对差异和失败 Case。</p>
+        <div class="stat" id="test-stat">—</div>
+        <span class="go">打开测试评估 →</span>
+      </a>
+      <a class="page-link" href="/cases/">
+        <span class="kicker">03 / Cases</span>
+        <h2>Case 浏览</h2>
+        <p>浏览 KuaiSearch-Lite 的搜索会话、曝光 / 点击 / 购买行为、商品标题、类目与原始 JSON；测试页的失败 Case 可直接跳转到这里。</p>
+        <div class="stat" id="case-stat">—</div>
+        <span class="go">打开 Case 浏览 →</span>
+      </a>
+    </div>
+
+    <section>
+      <div class="section-heading"><div><h2>快照与口径</h2><p>页面只读；数据更新由 CPU 快照脚本完成。</p></div><span class="badge" id="built-at">—</span></div>
+      <div class="coverage-grid" id="snapshot-cards"></div>
+      <p class="footnote">训练与验证曲线来自 <code>runs/*/models/*/training.json</code>；指标来自 <code>runs/*/reports/{validation,test}/*/metrics.json</code>；逐请求分布来自同一报告目录的 parquet。不同方法、不同 stage 的绝对指标不能混在一起解释；页面保留批次和 checkpoint 口径。</p>
+      <details class="source-inspector">
+        <summary>数据来源与构建方式</summary>
+        <div class="source-definitions" id="source-definitions"></div>
+      </details>
+    </section>
+    <footer>
+      <span>TSGR × KuaiSearch-Lite · 本地只读观察站</span>
+      <span><a href="/api/snapshot">下载快照 JSON</a> · <a href="/test/">测试评估</a> · <a href="/training/">训练与验证</a></span>
+    </footer>
+  </main>
+</body>
+</html>

@@ -1,0 +1,9 @@
+rqvae_validation_steps: 200
+rqvae:
+  codebook_size: 256
+  latent_dim: 32
+  epochs: 5
+  batch_size: 4096
+  warmup_steps: 150
+  warmup_learning_rate: 0.001
+  learning_rate: 0.0003

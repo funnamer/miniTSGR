@@ -1,0 +1,3 @@
+output: runs/lite_v3_rebuilt_seed42
+v3_index: rebuilt
+v3_filter_queries: true

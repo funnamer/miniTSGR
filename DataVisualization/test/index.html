@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>测试评估 · TSGR 观察站</title>
+  <link rel="stylesheet" href="/site.css?v=20261123-1">
+  <script src="/common.js?v=20261123-1" defer></script>
+  <script src="/test/app.js?v=20261123-1" defer></script>
+</head>
+<body>
+  <header class="site">
+    <a class="brand" href="/">TSGR 观察站<span>训练 · 验证 · 独立测试 · Case</span></a>
+    <nav aria-label="平台导航">
+      <a href="/training/">训练与验证</a>
+      <a href="/test/" aria-current="page">测试评估</a>
+      <a href="/cases/">Case 浏览</a>
+    </nav>
+  </header>
+  <main>
+    <div class="page-heading">
+      <div><h1>测试评估</h1><p id="report-subtitle">正在读取评测报告…</p><p id="report-summary" class="muted"></p></div>
+      <span class="badge" id="report-status">加载中</span>
+    </div>
+    <div class="toolbar">
+      <div class="split-switch" role="group" aria-label="选择 split">
+        <button type="button" data-split="test" aria-pressed="true">独立测试</button>
+        <button type="button" data-split="validation" aria-pressed="false">验证集</button>
+      </div>
+      <label>评测批次 <select id="report-picker" aria-label="选择评测批次"></select></label>
+      <label>运行 <select id="run-picker" aria-label="选择运行"></select></label>
+      <label>指标 <select id="metric-picker" aria-label="选择对比指标"></select></label>
+      <div class="toolbar-actions"><button id="refresh">刷新快照</button><button id="download-metrics">导出当前表 CSV</button></div>
+    </div>
+    <div id="load-error" class="error" role="alert" hidden></div>
+    <div class="cards" id="headline-cards"></div>
+    <nav class="tabs" aria-label="测试页面板块">
+      <button data-tab="overview" aria-selected="true">指标总览</button>
+      <button data-tab="distribution" aria-selected="false">分布</button>
+      <button data-tab="cases" aria-selected="false">失败与典型 Case</button>
+      <button data-tab="coverage" aria-selected="false">覆盖与口径</button>
+    </nav>
+
+    <div data-panel="overview">
+      <section data-component-id="metric-comparison">
+        <div class="section-heading"><div><h2>01 / 批次内指标对比</h2><p id="comparison-note" class="muted"></p></div><span class="badge" id="metric-badge">—</span></div>
+        <div id="mode-legend" class="legend"></div>
+        <div id="comparison-bars"></div>
+      </section>
+
+      <section data-component-id="metric-by-cut">
+        <div class="section-heading"><div><h2>02 / 指标随截断变化</h2><p class="muted">HR@10 到 HR@1000、Recall@10 到 Recall@1000；同一候选预算下比较。</p></div></div>
+        <div id="cut-legend" class="legend"></div>
+        <div id="cut-chart" class="plot"></div>
+        <details><summary>选择对比运行</summary><div id="compare-boxes" class="checkbox-grid"></div></details>
+      </section>
+
+      <section data-component-id="metric-table">
+        <h2>03 / 全量指标</h2>
+        <p class="muted">按当前指标降序；点击任意行切换到该运行。不同方法 / stage 的绝对指标不能替代受控对照。</p>
+        <div id="metrics-table" class="table-wrap"></div>
+      </section>
+
+      <section data-component-id="paired-comparisons">
+        <h2>04 / 配对比较</h2>
+        <p class="muted" id="paired-note">用户聚类 bootstrap 95% CI；配对键“前者 − 后者”，例如 b-a 表示 B 减 A。</p>
+        <div id="paired-table" class="table-wrap"></div>
+      </section>
+    </div>
+
+    <div data-panel="distribution" hidden>
+      <section data-component-id="hit-depth">
+        <div class="section-heading"><div><h2>01 / 命中深度</h2><p class="muted">每个有正例请求首次命中的最小截断；未命中为 1000 以内没有召回任何正例。</p></div><span class="badge" id="distribution-badge">—</span></div>
+        <div id="hit-stack"></div>
+        <div id="hit-legend" class="stack-legend"></div>
+        <div id="hit-table" class="table-wrap"></div>
+      </section>
+
+      <div class="two-column">
+        <section data-component-id="recall-distribution">
+          <h2>02 / Recall@50 分布</h2>
+          <div id="recall-bins" class="plot"></div>
+          <div id="recall-quantiles" class="quantiles"></div>
+        </section>
+        <section data-component-id="branch-strata">
+          <h2>03 / 查询词分支分层</h2>
+          <p class="muted">按查询是否命中代表词分支统计；分母是各自请求数。</p>
+          <div id="branch-table" class="table-wrap"></div>
+        </section>
+      </div>
+
+      <section data-component-id="click-strata">
+        <h2>04 / 按统计窗口点击数分层</h2>
+        <p class="muted">Recall@50 的分母是该层正例 pair 数，不是请求数。</p>
+        <div id="click-table" class="table-wrap"></div>
+      </section>
+
+      <section data-component-id="miss-comparison">
+        <h2>05 / 各运行零命中率</h2>
+        <p class="muted">零命中率 = 1000 以内没有召回任何正例的请求数 / 有正例请求数。</p>
+        <div id="miss-bars"></div>
+      </section>
+    </div>
+
+    <div data-panel="cases" hidden>
+      <section data-component-id="failure-cases">
+        <h2>01 / 完全未命中</h2>
+        <p class="muted">HR@1000 = 0 的请求；点击“在 Case 浏览打开”查看原始会话、商品标题和行为。</p>
+        <div id="case-miss" class="case-list"></div>
+      </section>
+      <section data-component-id="late-cases">
+        <h2>02 / 靠后命中</h2>
+        <p class="muted">1000 以内命中，但前 10 没有命中；用于观察排序靠后的正例。</p>
+        <div id="case-late" class="case-list"></div>
+      </section>
+      <section data-component-id="best-cases">
+        <h2>03 / 前 10 命中</h2>
+        <p class="muted">HR@10 = 1，按 NDCG@20 降序取前若干条；用于对照成功召回。</p>
+        <div id="case-best" class="case-list"></div>
+      </section>
+    </div>
+
+    <div data-panel="coverage" hidden>
+      <section data-component-id="report-coverage">
+        <h2>01 / 评测批次覆盖</h2>
+        <div id="coverage-cards" class="coverage-grid"></div>
+        <div id="coverage-note" class="notice" hidden></div>
+      </section>
+      <section data-component-id="run-diagnostics">
+        <h2>02 / 运行诊断</h2>
+        <p class="muted">候选均值、前缀命中率、检索耗时来自当前报告；缺失显示“—”。</p>
+        <div id="diagnostics-table" class="table-wrap"></div>
+      </section>
+      <section data-component-id="metric-definitions">
+        <h2>03 / 口径</h2>
+        <div class="source-definitions">
+          <p>召回正例取点击与购买商品的去重并集；<code>HR@k</code> 为至少命中一个正例的请求比例，<code>Recall@k</code> 为命中的正例 pair 数除以全部正例 pair 数，<code>NDCG@20</code> 按请求计算后平均。</p>
+          <p>验证和测试使用各自固定的请求集合；不同报告批次的 <code>requests</code>、候选预算与 stage 可能不同，页面不会跨批次合并数字。</p>
+        </div>
+      </section>
+    </div>
+
+    <details class="source-inspector">
+      <summary>数据来源与刷新方式</summary>
+      <div class="source-definitions">
+        <p>指标来自 <code>runs/*/reports/{validation,test}/*/metrics.json</code>；逐请求分布来自同一目录的 parquet；Case 链接指向统一 Case 浏览器。</p>
+        <p>更新快照：<code>python3 DataVisualization/build_snapshot.py</code>（分布部分需要 tsgr 环境的 pyarrow）。页面只读，不运行检索或模型。</p>
+      </div>
+      <p class="muted">快照生成时间：<span id="snapshot-time">—</span> · <a href="/api/snapshot">下载快照 JSON</a></p>
+    </details>
+    <footer><span>TSGR × KuaiSearch-Lite · 测试评估</span><a href="/training/">← 返回训练与验证</a></footer>
+  </main>
+</body>
+</html>

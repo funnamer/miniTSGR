@@ -1,0 +1,10 @@
+# Overlay on lite_ablations_seed42, lite_v3_seed42 and lite_v3_rebuilt_seed42.
+v3_presft_epochs: 1
+v3_presft_train_fraction: 0.2
+v3_presft_validation_requests: 5000
+v3_presft_diagnostic_fraction: 0.1
+epochs: 1
+v3_validation_steps: 700
+checkpoint_steps: 700
+v3_joint_parent: v3_presft
+v3_purchase_validation: true

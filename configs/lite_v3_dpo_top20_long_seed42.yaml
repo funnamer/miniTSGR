@@ -1,0 +1,2 @@
+# Reuse Top-20 pairs and repeat the original one-pass LR schedule.
+dpo_epochs: 3

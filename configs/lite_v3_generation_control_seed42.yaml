@@ -1,0 +1,2 @@
+# Match the exported joint checkpoint while using the same one-epoch scheduler.
+v3_control_selection_step: 2100

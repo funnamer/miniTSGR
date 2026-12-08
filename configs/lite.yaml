@@ -1,0 +1,18 @@
+profile: lite
+output: runs/lite
+data: data/kuaisearch
+bge: models/bge-small-zh-v1.5
+qwen: models/qwen2.5-0.5b
+seed: 42
+seeds: [42, 43, 44]
+cluster_capacity: 256
+embedding_batch: 256
+microbatch: 16
+effective_batch: 256
+epochs: 2
+learning_rate: 0.0001
+warmup_steps: 10
+query_tokens: 64
+beams: [128, 256, 1000]
+retrieval_batch: 4
+bootstrap_samples: 2000
