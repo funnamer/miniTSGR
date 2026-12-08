@@ -2,7 +2,7 @@
 
 miniTSGR 在 KuaiSearch-Lite 电商搜索日志上复现并扩展 TSGR 的生成式召回链路。项目用 BGE 商品向量构建语义索引，用 Qwen2.5-0.5B 从搜索请求生成商品 SID（Semantic ID），再查表得到召回候选。实验从 SID 分配开始，逐步比较训练数据规模、查询词分支、多行为监督、个性化 Pre-SFT、VRM 重排和 DPO。BM25、BGE 和混合召回作为对照。
 
-miniTSGR 使用三级商品语义码。类目路径和类目内商品簇确定前两级，末级支持随机、全局点击和查询感知分配。Qwen 通过受约束的 Beam Search 生成合法 SID，查表去重后输出候选。项目还包含 RQ-VAE 码表、基于点击与购买的多任务监督、VRM 重排，以及 Pairwise 和 Listwise DPO。
+[技术路线](#技术路线) · [方法详解](#方法详解) · [数据与模型](#数据与模型) · [复现实验](#复现实验) · [产物与可视化](#产物与可视化)
 
 ## 技术路线
 
@@ -22,11 +22,75 @@ flowchart LR
     J --> L
 ```
 
+## 方法详解
+
+### 商品语义编码与查询路由
+
+SID 由 **类目路径 → 类目内商品簇 → 簇内位置** 三级 token 组成。第一级取商品的公开三级类目路径，第二级在各类目内对冻结的 BGE 向量做 MiniBatchKMeans 聚类，必要时递归拆分到每簇最多 256 件。原始 Lite 编码商品标题，V3 重建版加入类目名称和品牌。末级位置指向簇里的具体商品。 [索引实现](tsgr/index.py) · [V3 商品特征](tsgr/product.py)
+
+| 模式 | SID 分配 | 对照目的 |
+| --- | --- | --- |
+| `a` 随机 | 按固定种子打乱每簇商品，依次分配末级位置 | 建立无行为先验的基线 |
+| `b` 全局点击 | 按早期全局点击数降序分配末级位置，同分按商品 ID | 与 A 配对，衡量全局点击先验 |
+| `c` 查询感知（QP-SID） | 保留 B 的全局表，每簇再建最多三条代表词专用表 | 与 B 共用前两级及全局表，衡量加入词分支的增量 |
+| `d` FORGE Random-5 | 在随机簇内顺序上循环分配 52 个末级位置，一个 SID 最多关联五件商品 | 对照允许多个商品共享同一 SID 的编码 |
+| `rqvae` | 对冻结的标题向量做三级残差量化，再加一级桶内序号 | 对照由残差码本学习语义前缀的编码 |
+
+C 对早期日志中的查询做 NFKC 规范化、小写转换和 Jieba 分词，统计每个词在簇内各商品上的点击。候选词的点击商品最多覆盖簇内 80% 的商品，按词点击总量取前三。当前查询若命中多个代表词，使用优先级最高的命中分支，否则回退全局表。同一商品可以因查询而改变末级位置，前两级保持一致。训练编码和推理查表共用这套路由。 [码表构建与路由](tsgr/index.py) · [RQ-VAE](tsgr/rqvae.py)
+
+例如一个猫粮簇以「幼猫」为代表词。某件商品可以在全局表排第 8，在「幼猫」表排第 2。处理「幼猫猫粮」时，训练目标将它编码到位置 2，推理命中该词后也用同一张表把位置 2 还原为该商品。
+
+扩量实验从相同训练窗补 Full Recall 请求并复用原码表，用于观察拓宽训练覆盖后的变化。平滑版再补早期点击，以 `词点击数 + m × 商品在簇内的加一平滑全局点击占比` 排序，发布配置使用 `m=50`。这给点击稀疏的词分支引入全局先验。平滑版同时调整过训练轮数，跨版本比较时应记录训练预算。 [扩量](tsgr/expand_lite.py) · [词表平滑](tsgr/smooth_terms.py)
+
+### 生成器、Pre-SFT 与多行为监督
+
+Qwen2.5-0.5B 接收 Query Prompt，逐级预测 SID token。原始 Lite 使用查询文本。V3 追加性别、年龄桶，以及请求前最近点击和购买商品各最多五个 SID。历史序列只读严格早于当前请求的交互，并使用全局表编码。当前目标按当前 Query 选择词分支。 [Prompt 与解码](tsgr/model.py) · [V3 历史构造](tsgr/product.py)
+
+V3 先用五项 Pre-SFT 任务让模型学习商品文本、查询、行为历史和 SID 的对应关系，再对搜索请求做多行为 SFT。 [五任务样本构造](tsgr/presft_v3.py) · [Pre-SFT 训练](tsgr/presft_train.py)
+
+| Pre-SFT 任务 | 输入 → 训练目标 |
+| --- | --- |
+| 商品编码 | 商品标题 → 全局分支 SID |
+| 查询召回 | 查询 → 查询路由下的正例 SID |
+| 个性化 | 查询、画像和请求前历史 → 正例商品标题 |
+| 购买协作 | 同一用户最近一次不同商品的历史购买 SID → 当前购买商品 SID |
+| 推荐 | 画像和请求前历史 → 当前正例 SID |
+
+SFT 按层计算 token 交叉熵，对各层取平均，再按会话内各目标的权重和归一化。原始 Lite 消融比较单正例、等权多正例和点击／购买加权。V3 对有效曝光、点击、购买分别使用权重 1、2、3，同一商品取最高行为等级，也保留纯曝光请求。V3 将多个目标的共享 SID 前缀打包，用注意力掩码隔离不同分支。推理累加各级对数概率，按合法类目、簇和簇内位置约束 Beam Search。三级默认预算为 `[128, 256, 1000]`，查表去重后最多输出 1,000 件。 [训练损失](tsgr/train.py) · [候选导出](tsgr/retrieve.py)
+
+### VRM 与固定候选池比较
+
+VRM（Value-aware Ranking Module）用候选表示对请求隐状态做交叉注意力，再融合池化请求向量和商品特征。原始 Lite 的单头用 SID embedding 和 BGE 标题向量预测点击，可冻结生成器只训点击头，也可把点击损失加到生成损失上联合训练。V3 双头加入多字段 BGE 向量及类目、品牌、Seller embedding。CTR 用有效曝光对学习点击，CVR 用已点击对学习购买，重排分数为 `sigmoid(CTR logit) × sigmoid(CVR logit)`。 [排序模型](tsgr/model.py) · [训练入口](tsgr/train.py)
+
+同池对照让同一个模型先按生成分数排序，再对完全相同的候选用 VRM 重排。池内商品固定且最多 1,000 件，HR@1000 衡量是否召回，Recall@50 和 PurchaseNDCG@20 则能反映重排对前列的影响。验证集用于选模型与步数，测试集用于复核。 [评估实现](tsgr/evaluate.py)
+
+### DPO 与基于生成候选的错序筛选
+
+DPO 用同一请求中的行为差异直接训练 SID 生成器。Pairwise 对一个优选商品和一个较弱商品计算相对同源 SFT reference 的 SID 对数概率差。Listwise 将同一优选商品和多个较弱候选组织为一组。普通 Listwise 从训练日志构造「购买优于仅点击」「点击优于纯曝光」，加权版用早期统计估计查询–商品质量，调整较弱候选的比较项。曝光是已有搜索系统的展示信号，可作弱监督。曝光相关偏好另有独立的数据构造入口。 [Pairwise](tsgr/dpo.py) · [Listwise](tsgr/listwise_dpo.py) · [奖励权重](tsgr/dpo_rewards.py) · [曝光偏好数据](tsgr/behavior_pairs.py)
+
+Rollout Listwise 先让固定的 SFT checkpoint 导出训练窗候选，再关联同请求的购买和点击。每组选择一件被仅点击商品压住的购买商品，与前 20 中排在它之前的最多四件仅点击商品比较。比如仅点击商品排第 12、购买商品排第 28，就将第 28 名作为优选。这样训练样本集中在模型已经排反的候选上。导出清单会核对 SFT checkpoint、数据和索引来源。 [训练候选导出](tsgr/export_train_candidates.py) · [Rollout 筛选](tsgr/listwise_dpo.py)
+
+### 论文设置与本地实现
+
+| 环节 | TSGR 淘宝实验 | miniTSGR |
+| --- | --- | --- |
+| 商品语义前缀 | 业务类目、同款簇与残差量化 | 公开类目路径及类目内 BGE 向量聚类 |
+| Prompt 与 Pre-SFT | 查询、画像、行为历史；含共购协作与跨域推荐任务 | V3 用性别、年龄桶及请求前行为；协作和推荐监督均来自搜索日志 |
+| VRM | 多时间窗行为及 Query–Item 共现等特征，PV／CTR／CVR 三头，按 PV × CTR 重排 | Lite 用点击单头；V3 用静态商品特征及 CTR／CVR 双头，按 CTR × CVR 重排 |
+| 解码及评估 | 三级 Beam 预算 `[400, 400, 10000]` | 三级预算 `[128, 256, 1000]`，末级也屏蔽无效位置，评估包含前列召回和购买排序 |
+| 偏好后训练 | 论文附录将 DPO 增强用于 GRPO 实验 | 独立离线 Pairwise／Listwise DPO，Rollout 版使用生成候选中的点击与购买错序 |
+
+[TSGR 论文](https://arxiv.org/html/2607.18796v2#S3) · [OneSearch 的 Listwise DPO](https://arxiv.org/html/2509.03236v2#S3.SS4.SSS2)
+
+### 检索基线与混合召回
+
+BM25 以规范化和分词后的标题建 SQLite FTS5 索引。密集 BGE 基线用搜索指令编码 Query，以查询向量与全目录商品向量的点积取 Top K。两路 RRF 融合 BGE 和生成候选。三路方案再加入规范化后精确 Query 匹配的历史候选，历史表只读取 Stats 与 Train。融合权重在验证集调参桶选择，再用独立的验证确认桶检查。 [基线与两路融合](tsgr/retrieve.py) · [三路融合实现](improvements/fusion.py)
+
 ## 数据与模型
 
 从 [KuaiSearch 数据集](https://huggingface.co/datasets/benchen4395/KuaiSearch/tree/main) 获取对应的 Lite 分区和 Full Recall。基础模型使用 [BGE-small-zh-v1.5](https://huggingface.co/BAAI/bge-small-zh-v1.5) 和 [Qwen2.5-0.5B](https://huggingface.co/Qwen/Qwen2.5-0.5B)。下文列出了配置读取的本地路径。Lite Recall 和 Items 用于基础召回，Full Recall 用于扩量及 V3 请求历史，Users 用于画像，Rank 用于动态特征覆盖审计。
 
-评估在验证集选模，在测试集复核。召回正例是点击与购买商品的去重并集，购买指标只在有购买的请求上汇总。指标实现见 [tsgr/evaluate.py](tsgr/evaluate.py)。
+时间切分包括 Stats、Train、Validation 和 Test。Stats 用于点击码表，Train 用于生成监督和偏好构造。原始 Lite、扩量版和平滑码表版共用验证和测试请求，V3 重建版按 Query 长度上限 64 token 过滤。验证集用于选模，测试集用于复核。召回正例是点击与购买商品的去重并集，购买指标只在有购买的请求上汇总。指标实现见 [tsgr/evaluate.py](tsgr/evaluate.py)。
 
 ## 复现实验
 
@@ -203,3 +267,7 @@ python DataVisualization/build_snapshot.py
 ```
 
 站点监听 `127.0.0.1:18768`。远程运行时可用 SSH 转发 `-L 127.0.0.1:18768:127.0.0.1:18768`。页面“刷新快照”读取已有产物，逐请求分布依赖 PyArrow，Case 会话索引缓存于 `runs/kuaisearch_viewer/index.sqlite3`。Smoke 记录保存在其运行目录。 [观察站](http://127.0.0.1:18768/) · [训练与验证](http://127.0.0.1:18768/training/) · [测试评估](http://127.0.0.1:18768/test/) · [Case 浏览](http://127.0.0.1:18768/cases/)
+
+## 维护者
+
+[funnamer](https://github.com/funnamer)
