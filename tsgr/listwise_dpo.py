@@ -26,7 +26,12 @@ from .train import (batch_contexts, batches, load_contexts, load_run, parent_che
                     save_training_checkpoint)
 
 
-RELATIONS = ("purchase_over_click", "click_over_exposure")
+PURCHASE_OVER_CLICK = "purchase_over_click"
+CLICK_OVER_EXPOSURE = "click_over_exposure"
+EXPOSURE_OVER_TAIL = "exposure_over_tail"
+RELATIONS = (PURCHASE_OVER_CLICK, CLICK_OVER_EXPOSURE)
+ROLLOUT_RELATIONS = (*RELATIONS, EXPOSURE_OVER_TAIL)
+EXPOSURE_TAIL_CUTOFF = 500
 DATASET = "dpo_listwise"
 SID = pa.list_(pa.int64(), 3)
 SCHEMA = pa.schema([
@@ -65,19 +70,16 @@ def dataset_metadata(cfg, seed):
     }
     if "dpo_listwise_rollout" in cfg:
         rollout, _ = rollout_inputs(cfg, seed)
-        metadata.update(protocol="rollout_purchase_listwise_dpo_v1",
+        metadata.update(protocol="rollout_behavior_listwise_dpo_v2",
+                        relations=list(ROLLOUT_RELATIONS), exposure_tail_cutoff=EXPOSURE_TAIL_CUTOFF,
                         rollout=file_hash(Path(cfg["dpo_listwise_rollout"]) / "manifest.json"),
                         sft_step=rollout["sft_step"], backbone=rollout["backbone"])
     return metadata
 
 
-def request_lists(row, book, seed, limit):
-    clicked = set(row["clicked_item_ids"])
-    if not clicked:
+def sampled_preference_lists(row, book, seed, limit, relation, preferred, rejected):
+    if not preferred or not rejected:
         return
-    purchased = set(row["purchased_item_ids"])
-    clicked_only = clicked - purchased
-    exposed_only = set(row["impressed_item_ids"]) - clicked - purchased
     query_terms = frozenset(terms(row["query"]))
     encoded = {}
 
@@ -87,39 +89,43 @@ def request_lists(row, book, seed, limit):
             encoded[item] = book.encode(index, query_terms) if index is not None else None
         return encoded[item]
 
-    for relation, positives, negatives in zip(RELATIONS, (purchased, clicked), (clicked_only, exposed_only)):
-        pool = sorted(negatives)
-        if not pool:
+    pool = sorted(rejected)
+    count = min(limit, len(pool))
+    for chosen in sorted(preferred):
+        chosen_sid = sid(chosen)
+        if chosen_sid is None:
             continue
-        for chosen in sorted(positives):
-            chosen_sid = sid(chosen)
-            if chosen_sid is None:
-                continue
-            rng = random.Random(stable_hash(seed, relation, row["session_id"], chosen))
-            sampled = rng.sample(pool, min(limit, len(pool)))
-            seen = {chosen_sid}
-            items, sids = [], []
-            for item in sampled:
+        rng = random.Random(stable_hash(seed, relation, row["session_id"], chosen))
+        sampled = rng.sample(pool, count)
+        seen = {chosen_sid}
+        items, sids = [], []
+        for candidates in (sampled, pool):
+            for item in candidates:
                 code = sid(item)
                 if code is not None and code not in seen:
                     items.append(item)
                     sids.append(code)
                     seen.add(code)
-            # Fill any slots lost to catalog coverage or SID collisions.
-            if len(items) < min(limit, len(pool)):
-                for item in pool:
-                    code = sid(item)
-                    if code is not None and code not in seen:
-                        items.append(item)
-                        sids.append(code)
-                        seen.add(code)
-                        if len(items) == limit:
-                            break
-            if items:
-                yield relation, {
-                    "session_id": row["session_id"], "query": row["query"], "chosen_item": chosen,
-                    "rejected_items": items, "chosen_sid": chosen_sid, "rejected_sids": sids,
-                }
+                    if len(items) == count:
+                        break
+            if len(items) == count:
+                break
+        if items:
+            yield {
+                "session_id": row["session_id"], "query": row["query"], "chosen_item": chosen,
+                "rejected_items": items, "chosen_sid": chosen_sid, "rejected_sids": sids,
+            }
+
+
+def request_lists(row, book, seed, limit):
+    clicked = set(row["clicked_item_ids"])
+    if not clicked:
+        return
+    purchased = set(row["purchased_item_ids"])
+    exposed_only = set(row["impressed_item_ids"]) - clicked - purchased
+    for relation, preferred, rejected in zip(RELATIONS, (purchased, clicked), (clicked - purchased, exposed_only)):
+        for example in sampled_preference_lists(row, book, seed, limit, relation, preferred, rejected):
+            yield relation, example
 
 
 def prepare_listwise(cfg, seed):
@@ -208,6 +214,36 @@ def rollout_purchase_list(row, candidates, book, limit):
     return None
 
 
+def rollout_request_lists(row, candidates, book, seed, limit):
+    purchased = set(row["purchased_item_ids"])
+    clicked = set(row["clicked_item_ids"])
+    exposed = set(row["impressed_item_ids"])
+    if purchased and clicked - purchased:
+        example = rollout_purchase_list(row, candidates, book, limit)
+        if example:
+            yield PURCHASE_OVER_CLICK, example
+
+    for example in sampled_preference_lists(
+        row, book, seed, limit, CLICK_OVER_EXPOSURE, clicked - purchased, exposed - clicked - purchased,
+    ):
+        yield CLICK_OVER_EXPOSURE, example
+
+    if not exposed:
+        return
+    tail_ranks = {item: rank for rank, item in enumerate(candidates[EXPOSURE_TAIL_CUTOFF:],
+                                                         EXPOSURE_TAIL_CUTOFF + 1)}
+    exposed_tail = exposed & tail_ranks.keys()
+    unexposed_tail = tail_ranks.keys() - (exposed | clicked | purchased)
+    for example in sampled_preference_lists(
+        row, book, seed, limit, EXPOSURE_OVER_TAIL, exposed_tail, unexposed_tail,
+    ):
+        yield EXPOSURE_OVER_TAIL, {
+            **example,
+            "chosen_rank": tail_ranks[example["chosen_item"]],
+            "rejected_ranks": [tail_ranks[item] for item in example["rejected_items"]],
+        }
+
+
 def prepare_rollout_lists(cfg, seed):
     root = Path(cfg["output"])
     meta = dataset_metadata(cfg, seed)
@@ -217,9 +253,16 @@ def prepare_rollout_lists(cfg, seed):
             return
         book = Codebook(root, "c", seed)
         training = pq.read_table(root / "prepared/train.parquet",
-                                 columns=["session_id", "query", "clicked_item_ids", "purchased_item_ids"])
-        rank_bands, negatives = Counter(), Counter()
-        with pq.ParquetWriter(out / f"{RELATIONS[0]}.parquet", ROLLOUT_SCHEMA, compression="zstd") as writer:
+                                 columns=["session_id", "query", "impressed_item_ids", "clicked_item_ids",
+                                          "purchased_item_ids"])
+        schemas = {PURCHASE_OVER_CLICK: ROLLOUT_SCHEMA, CLICK_OVER_EXPOSURE: SCHEMA,
+                   EXPOSURE_OVER_TAIL: ROLLOUT_SCHEMA}
+        rank_bands = Counter()
+        negatives = {relation: Counter() for relation in ROLLOUT_RELATIONS}
+        with ExitStack() as stack:
+            writers = {relation: stack.enter_context(
+                pq.ParquetWriter(out / f"{relation}.parquet", schema, compression="zstd"))
+                for relation, schema in schemas.items()}
             for path, shard in parts:
                 if read_json(path / "manifest.json") != shard:
                     raise ValueError(f"Rollout shard metadata differs at {path}.")
@@ -227,26 +270,30 @@ def prepare_rollout_lists(cfg, seed):
                 labels = training.slice(shard["start"], shard["stop"] - shard["start"])
                 if not candidates[0].equals(labels[0]):
                     raise ValueError(f"Rollout session IDs differ from training data at {path}.")
-                rows = []
-                for i, row in enumerate(labels.to_pylist()):
-                    if not row["purchased_item_ids"] or not row["clicked_item_ids"]:
-                        continue
-                    example = rollout_purchase_list(row, candidates[1][i].as_py(), book, meta["max_negatives"])
-                    if example:
-                        rank_bands[PURCHASE_RANK_BANDS[purchase_rank_priority(example["chosen_rank"])]] += 1
-                        negatives[len(example["rejected_items"])] += 1
-                        rows.append(example)
-                if rows:
-                    writer.write_table(pa.Table.from_pylist(rows, schema=ROLLOUT_SCHEMA))
+                rows = {relation: [] for relation in ROLLOUT_RELATIONS}
+                for row, pool in zip(labels.to_pylist(), candidates[1].to_pylist(), strict=True):
+                    for relation, example in rollout_request_lists(row, pool, book, seed, meta["max_negatives"]):
+                        negatives[relation][len(example["rejected_items"])] += 1
+                        if relation == PURCHASE_OVER_CLICK:
+                            band = purchase_rank_priority(example["chosen_rank"])
+                            rank_bands[PURCHASE_RANK_BANDS[band]] += 1
+                        rows[relation].append(example)
+                for relation, examples in rows.items():
+                    if examples:
+                        writers[relation].write_table(pa.Table.from_pylist(examples, schema=schemas[relation]))
                 if (shard["shard"] + 1) % 40 == 0:
                     print(f"Rollout DPO: {shard['stop']:,} training requests scanned", flush=True)
-        groups = sum(negatives.values())
-        if not groups:
-            raise ValueError("No eligible purchase preferences in the rollout.")
-        write_json(out / "audit.json", {"training_requests": rollout["requests"], RELATIONS[0]: {
-            "groups": groups, "pairs": sum(size * count for size, count in negatives.items()),
-            "negatives_per_group": dict(sorted(negatives.items())), "chosen_rank_bands": dict(rank_bands)},
-            "optimizer_steps_per_epoch": math.ceil(groups / cfg["effective_batch"])})
+        audit = {
+            relation: {"groups": sum(counts.values()), "pairs": sum(size * count for size, count in counts.items()),
+                       "negatives_per_group": dict(sorted(counts.items()))}
+            for relation, counts in negatives.items()
+        }
+        if not all(stats["groups"] for stats in audit.values()):
+            raise ValueError(f"All rollout preference relations require examples: {audit}")
+        audit[PURCHASE_OVER_CLICK]["chosen_rank_bands"] = dict(rank_bands)
+        groups = sum(stats["groups"] for stats in audit.values())
+        write_json(out / "audit.json", {"training_requests": rollout["requests"], **audit,
+                                       "optimizer_steps_per_epoch": math.ceil(groups / cfg["effective_batch"])})
 
 
 def sequence_batches(rows, weights, capacity):
@@ -297,7 +344,7 @@ def fit_listwise(cfg, seed, mode):
     data_meta = dataset_metadata(cfg, seed)
     if read_json(dataset / "manifest.json") != data_meta:
         raise ValueError("Listwise dataset metadata differs from this configuration. Rebuild the dataset.")
-    relations = RELATIONS[:1] if "dpo_listwise_rollout" in cfg else RELATIONS
+    relations = ROLLOUT_RELATIONS if "dpo_listwise_rollout" in cfg else RELATIONS
     files = [dataset / f"{relation}.parquet" for relation in relations]
     columns = ["session_id", "query", "chosen_sid", "rejected_sids"]
     reward_weighted = cfg.get("dpo_listwise_reward_weighted", False)

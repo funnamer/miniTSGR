@@ -1,4 +1,3 @@
 # Apply after the seed-42 listwise DPO configuration.
-output: runs/lite_v3_dpo_listwise_rollout_seed42
+output: runs/lite_v3_dpo_listwise_rollout_behavior_seed42
 dpo_listwise_rollout: runs/lite_v3_rebuilt_seed42/retrieval/train/v3_sft_presft-step2800-42
-dpo_validation_steps: [14, 33]

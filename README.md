@@ -74,7 +74,15 @@ VRM（Value-aware Ranking Module）用候选表示对请求隐状态做交叉注
 
 DPO 用同一请求中的行为差异直接训练 SID 生成器。Pairwise 对一个优选商品和一个较弱商品计算相对同源 SFT reference 的 SID 对数概率差。Listwise 将同一优选商品和多个较弱候选组织为一组。普通 Listwise 从训练日志构造「购买优于仅点击」「点击优于纯曝光」，加权版用早期统计估计查询–商品质量，调整较弱候选的比较项。曝光是已有搜索系统的展示信号，可作弱监督。曝光相关偏好另有独立的数据构造入口。 [Pairwise](tsgr/dpo.py) · [Listwise](tsgr/listwise_dpo.py) · [奖励权重](tsgr/dpo_rewards.py) · [曝光偏好数据](tsgr/behavior_pairs.py)
 
-Rollout Listwise 先让固定的 SFT checkpoint 导出训练窗候选，再关联同请求的购买和点击。每组选择一件被仅点击商品压住的购买商品，与前 20 中排在它之前的最多四件仅点击商品比较。比如仅点击商品排第 12、购买商品排第 28，就将第 28 名作为优选。这样训练样本集中在模型已经排反的候选上。导出清单会核对 SFT checkpoint、数据和索引来源。 [训练候选导出](tsgr/export_train_candidates.py) · [Rollout 筛选](tsgr/listwise_dpo.py)
+Rollout Listwise 用固定的 SFT 检查点导出训练窗候选，再关联同请求的行为日志，构造三类偏好。每组包含一件优选和最多四件较弱候选，训练时三类关系各占相同的目标权重。
+
+| 偏好 | 样本筛选 |
+| --- | --- |
+| 购买 > 仅点击 | 优先选第 21–50 名中被仅点击商品压住的购买商品，较弱项来自排在它之前的 Top 20 仅点击商品。 |
+| 仅点击 > 纯曝光 | 在同一次请求内，用已点击但未购买的商品对比已曝光但未点击、未购买的商品。 |
+| 已曝光 > 未曝光 | 原日志的曝光商品若在 SFT 候选中降到第 501 名或更后，就与候选尾部同样排在第 501 名或更后、且在该请求无曝光记录的商品构造偏好。 |
+
+曝光按训练日志的曝光集合判定。导出清单会核对 SFT 检查点、数据和索引来源。 [训练候选导出](tsgr/export_train_candidates.py) · [Rollout 筛选](tsgr/listwise_dpo.py)
 
 ### 论文设置与本地实现
 
@@ -212,7 +220,7 @@ TSGR_V3_TRAIN_GPU=0 bash scripts/run_lite_v3_generation_control.sh
 
 `run_lite_v3_presft.sh` 构造五任务样本、训练 Pre-SFT 和历史静态联合对照并导出各分区结果。`run_lite_v3_generation_control.sh` 训练纯生成 SFT，并按历史协议导出第 2,100 步做同预算比较。三轮从头训练的独立实验入口为 [run_lite_v3_rebuilt.sh](scripts/run_lite_v3_rebuilt.sh)，含 fixed 与 rebuilt 多组流程的总入口见 [run_lite_v3.sh](scripts/run_lite_v3.sh)。不同训练协议使用各自的输出目录和输入链接。
 
-Pairwise 使用历史第 2,100 步的 SFT 模型。普通及加权 Listwise 的输出目录需要已有 rebuilt 的 `prepared/`、`index/`，并在 `models/v3_sft_presft-42/` 放入第 2,800 步导出的 `backbone.pt` 和标记 `step: 2800` 的 `manifest.json`。Rollout 脚本会按配置准备输入链接。
+Pairwise 使用历史第 2,100 步的 SFT 模型。普通及加权 Listwise 的输出目录需要已有 rebuilt 的 `prepared/`、`index/`，并在 `models/v3_sft_presft-42/` 放入第 2,800 步导出的 `backbone.pt` 和标记 `step: 2800` 的 `manifest.json`。Rollout 脚本会按配置准备输入链接，三类偏好的新产物写入 `runs/lite_v3_dpo_listwise_rollout_behavior_seed42/`。
 
 ```bash
 # Pairwise，换成 top20 或 top20-long 可运行对应实验

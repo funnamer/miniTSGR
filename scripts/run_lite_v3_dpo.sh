@@ -41,7 +41,7 @@ case "$variant" in
       listwise_run=runs/lite_v3_dpo_listwise_weighted_500_seed42
     elif [[ "$variant" == listwise-rollout ]]; then
       configs+=(--config configs/lite_v3_dpo_listwise_rollout_seed42.yaml)
-      listwise_run=runs/lite_v3_dpo_listwise_rollout_seed42
+      listwise_run=runs/lite_v3_dpo_listwise_rollout_behavior_seed42
     fi
     ;;
   *) echo "$usage" >&2; exit 2 ;;
